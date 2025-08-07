@@ -1,3 +1,8 @@
+from image_search import create_face_database,search_faces
+
+
+
+'''
 import os
 import cv2
 import numpy as np
@@ -21,4 +26,5 @@ for filename in os.listdir(IMAGE_DIR):
 
 # Save database
 np.savez("face_db.npz", **face_db)
+'''
  
