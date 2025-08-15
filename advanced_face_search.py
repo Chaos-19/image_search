@@ -2,237 +2,231 @@ import os
 import cv2
 import numpy as np
 from deepface import DeepFace
-from scipy.spatial.distance import cosine, euclidean
+from scipy.spatial.distance import cosine
 import logging
 from pathlib import Path
-from concurrent.futures import ProcessPoolExecutor
-import dlib
-from functools import partial  # ✅ Required for fixing ProcessPoolExecutor issue
 
-# Configure logging
+# --- Configuration ---
+# Use pathlib for robust path handling
+BASE_DIR = Path(__file__).parent
+IMAGE_DIR = BASE_DIR / "images"
+OUTPUT_DIR = BASE_DIR / "output"
+DB_PATH = BASE_DIR / "face_database.npz"
+MODEL_NAME = "Facenet512"  # Facenet512 is a strong alternative to the original Facenet
+SIMILARITY_THRESHOLD = 0.4  # Cosine distance; lower is more similar. Default for Facenet is 0.40
+
+# --- Logging Setup ---
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-# Configuration
-IMAGE_DIR = "images"
-DB_PATH = "face_db.npz"
-MODEL_NAME = "ArcFace"
-SIMILARITY_THRESHOLD = 0.35
-MIN_FACE_SIZE = 50
-MIN_CONFIDENCE = 0.9
+def create_face_database(image_dir: Path, db_path: Path) -> bool:
+    """
+    Analyzes all images in a directory, extracts face embeddings for all faces found,
+    and saves them into a single database file.
+    """
+    # Create directories if they don't exist
+    image_dir.mkdir(exist_ok=True)
+    
+    # Check if there are images to process
+    image_files = list(image_dir.glob('*[.jpg][.jpeg][.png]'))
+    if not image_files:
+        logger.error(f"No images found in the directory: {image_dir}")
+        return False
 
-# Initialize dlib for face alignment
-predictor_path = "shape_predictor_68_face_landmarks.dat"
-detector = dlib.get_frontal_face_detector()
-predictor = dlib.shape_predictor(predictor_path) if os.path.exists(predictor_path) else None
+    all_embeddings = []
+    all_metadata = []
 
-def align_face(image: np.ndarray, facial_area: dict) -> np.ndarray:
-    """Align face based on facial landmarks using dlib."""
-    if predictor is None:
-        logger.warning("dlib predictor not available, skipping alignment")
-        return image
-
-    try:
-        x, y, w, h = facial_area['x'], facial_area['y'], facial_area['w'], facial_area['h']
-        rect = dlib.rectangle(x, y, x + w, y + h)
-        shape = predictor(image, rect)
-        left_eye = np.mean([(shape.part(i).x, shape.part(i).y) for i in range(36, 42)], axis=0)
-        right_eye = np.mean([(shape.part(i).x, shape.part(i).y) for i in range(42, 48)], axis=0)
-        dY = right_eye[1] - left_eye[1]
-        dX = right_eye[0] - left_eye[0]
-        angle = np.degrees(np.arctan2(dY, dX)) - 180
-        center = (x + w // 2, y + h // 2)
-        M = cv2.getRotationMatrix2D(center, angle, 1.0)
-        aligned = cv2.warpAffine(image, M, (image.shape[1], image.shape[0]))
-        return aligned
-    except Exception as e:
-        logger.error(f"Error aligning face: {str(e)}")
-        return image
-
-def preprocess_image(img_path: str) -> np.ndarray:
-    """Preprocess image for better face detection."""
-    try:
-        img = cv2.imread(img_path)
-        if img is None:
-            raise ValueError("Failed to load image")
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        gray = cv2.equalizeHist(gray)
-        img = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-        img = cv2.resize(img, (224, 224), interpolation=cv2.INTER_AREA)
-        return img
-    except Exception as e:
-        logger.error(f"Error preprocessing {img_path}: {str(e)}")
-        return None
-
-def process_image_for_db(filename: str, image_dir: str) -> list:
-    """Process a single image for database creation."""
-    if not filename.lower().endswith(('.jpg', '.png', '.jpeg')):
-        return []
-    img_path = os.path.join(image_dir, filename)
-    try:
-        img = preprocess_image(img_path)
-        if img is None:
-            return []
-        embeddings = DeepFace.represent(
-            img_path=img,
-            model_name=MODEL_NAME,
-            detector_backend='retinaface',
-            enforce_detection=False
-        )
-        results = []
-        for idx, embedding in enumerate(embeddings):
-            if embedding.get('confidence', 0) < MIN_CONFIDENCE:
-                logger.warning(f"Low confidence face in {filename}, skipping")
-                continue
-            if embedding['facial_area']['w'] < MIN_FACE_SIZE or embedding['facial_area']['h'] < MIN_FACE_SIZE:
-                logger.warning(f"Face too small in {filename}, skipping")
-                continue
-            aligned_img = align_face(img, embedding['facial_area'])
-            aligned_embedding = DeepFace.represent(
-                img_path=aligned_img,
-                model_name=MODEL_NAME,
-                detector_backend='retinaface',
-                enforce_detection=False
-            )
-            if aligned_embedding:
-                results.append((f"{filename}_face{idx}", {
-                    'embedding': aligned_embedding[0]['embedding'],
-                    'facial_area': embedding['facial_area'],
-                    'filename': filename
-                }))
-        return results
-    except Exception as e:
-        logger.error(f"Error processing {filename}: {str(e)}")
-        return []
-
-def create_face_database(image_dir: str, db_path: str) -> dict:
-    """Create and save face embeddings from images in the specified directory."""
-    face_db = {}
-    Path(image_dir).mkdir(exist_ok=True)
-
-    if not os.listdir(image_dir):
-        logger.error(f"No images found in {image_dir}")
-        return face_db
-
-    files = [f for f in os.listdir(image_dir) if f.lower().endswith(('.jpg', '.png', '.jpeg'))]
-
-    try:
-        with ProcessPoolExecutor() as executor:
-            process_with_dir = partial(process_image_for_db, image_dir=image_dir)
-            results = list(executor.map(process_with_dir, files))
-    except Exception as e:
-        logger.warning(f"Parallel processing failed: {str(e)}. Falling back to single-threaded processing.")
-        results = [process_image_for_db(f, image_dir) for f in files]
-
-    for result in results:
-        if result:
-            for face_key, data in result:
-                face_db[face_key] = data
-                logger.info(f"Processed {data['filename']}: face {face_key} added")
-
-    if face_db:
+    logger.info(f"Starting database creation from {len(image_files)} images...")
+    for img_path in image_files:
         try:
-            np.savez(db_path, **{k: v['embedding'] for k, v in face_db.items()})
-            np.savez(db_path + '_meta', **{k: v for k, v in face_db.items()})
-            logger.info(f"Face database saved to {db_path}")
+            # DeepFace.represent returns a list of dictionaries, one for each detected face
+            embedding_objs = DeepFace.represent(
+                img_path=str(img_path),
+                model_name=MODEL_NAME,
+                enforce_detection=False, # Don't crash if no face is found
+                detector_backend='retinaface' # A more modern and accurate detector
+            )
+
+            if not embedding_objs:
+                logger.warning(f"No faces detected in {img_path.name}. Skipping.")
+                continue
+
+            # Store embedding and metadata for each detected face
+            for idx, obj in enumerate(embedding_objs):
+                all_embeddings.append(obj['embedding'])
+                all_metadata.append({
+                    'filename': img_path.name,
+                    'face_index': idx, # Index of the face within the image
+                    'facial_area': obj['facial_area']
+                })
+            
+            logger.info(f"Processed {img_path.name}: Found {len(embedding_objs)} face(s).")
+
         except Exception as e:
-            logger.error(f"Error saving database: {str(e)}")
-    else:
-        logger.warning("No embeddings to save. Database creation skipped.")
+            logger.error(f"An error occurred while processing {img_path.name}: {e}")
 
-    return face_db
+    if not all_embeddings:
+        logger.error("Could not extract any face embeddings. Database not created.")
+        return False
 
-def search_faces(query_image_path: str, db_path: str, threshold: float = SIMILARITY_THRESHOLD) -> list:
-    """Search for faces in the query image against the face database."""
-    if not (os.path.exists(db_path) and os.path.exists(db_path + '_meta.npz')):
-        logger.error(f"Database files {db_path} or {db_path}_meta not found. Please run create_face_database first.")
-        return []
+    # Save all embeddings and metadata into a single compressed file
+    try:
+        np.savez_compressed(
+            db_path,
+            embeddings=np.array(all_embeddings),
+            metadata=np.array(all_metadata, dtype=object) # Use dtype=object for list of dicts
+        )
+        logger.info(f"Successfully created face database with {len(all_embeddings)} embeddings at: {db_path}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to save the database file: {e}")
+        return False
 
-    if not os.path.exists(query_image_path):
-        logger.error(f"Query image {query_image_path} not found.")
-        return []
+
+def search_faces(query_image_path: Path, db_path: Path, threshold: float) -> (dict, list):
+    """
+    Finds all faces in a query image and searches for matches in the face database.
+    """
+    if not db_path.exists():
+        logger.error(f"Database file not found at {db_path}. Please create it first.")
+        return None, []
+        
+    if not query_image_path.exists():
+        logger.error(f"Query image not found at {query_image_path}.")
+        return None, []
 
     try:
-        data = np.load(db_path)
-        meta = np.load(db_path + '_meta.npz', allow_pickle=True)
-        face_db = {k: {'embedding': data[k], 'metadata': meta[k].item()} for k in data.files}
+        # Load the database
+        db_data = np.load(db_path, allow_pickle=True)
+        db_embeddings = db_data['embeddings']
+        db_metadata = db_data['metadata']
 
-        query_img = preprocess_image(query_image_path)
-        if query_img is None:
-            return []
-
-        query_embeddings = DeepFace.represent(
-            img_path=query_img,
+        # Extract faces from the query image
+        query_embedding_objs = DeepFace.represent(
+            img_path=str(query_image_path),
             model_name=MODEL_NAME,
-            detector_backend='retinaface',
-            enforce_detection=False
+            enforce_detection=False,
+            detector_backend='retinaface'
         )
 
-        if not query_embeddings:
-            logger.warning("No faces detected in query image")
-            return []
+        if not query_embedding_objs:
+            logger.warning(f"No faces detected in the query image: {query_image_path.name}")
+            return None, []
 
-        matches = []
-        for q_idx, query_embedding in enumerate(query_embeddings):
-            if query_embedding.get('confidence', 0) < MIN_CONFIDENCE:
-                continue
-            if query_embedding['facial_area']['w'] < MIN_FACE_SIZE or query_embedding['facial_area']['h'] < MIN_FACE_SIZE:
-                continue
-            aligned_query = align_face(query_img, query_embedding['facial_area'])
-            aligned_embedding = DeepFace.represent(
-                img_path=aligned_query,
-                model_name=MODEL_NAME,
-                detector_backend='retinaface',
-                enforce_detection=False
-            )
-            if not aligned_embedding:
-                continue
-            query_vec = aligned_embedding[0]['embedding']
-
-            for db_key, db_data in face_db.items():
-                stored_vec = db_data['embedding']
-                cos_score = cosine(query_vec, stored_vec)
-                euc_score = euclidean(query_vec, stored_vec) / np.linalg.norm(query_vec)
-                score = 0.7 * cos_score + 0.3 * euc_score
-                if score < threshold:
-                    matches.append({
-                        'query_face': q_idx,
-                        'db_key': db_key,
-                        'filename': db_data['metadata']['filename'],
-                        'score': score,
-                        'confidence': 1 - score,
-                        'facial_area': db_data['metadata'].get('facial_area', {})
+        logger.info(f"Found {len(query_embedding_objs)} face(s) in query image. Starting search...")
+        
+        all_matches = {}
+        # Iterate through each face found in the query image
+        for q_idx, query_obj in enumerate(query_embedding_objs):
+            query_embedding = query_obj['embedding']
+            query_facial_area = query_obj['facial_area']
+            
+            # Find matches for this specific query face
+            found_matches_for_face = []
+            for db_idx, db_embedding in enumerate(db_embeddings):
+                distance = cosine(query_embedding, db_embedding)
+                
+                if distance < threshold:
+                    match_metadata = db_metadata[db_idx]
+                    found_matches_for_face.append({
+                        'distance': distance,
+                        'confidence': 1 - distance,
+                        'db_filename': match_metadata['filename'],
+                        'db_face_index': match_metadata['face_index']
                     })
-
-        matches.sort(key=lambda x: x['score'])
-        return matches
+            
+            if found_matches_for_face:
+                # Sort matches by distance (best match first)
+                found_matches_for_face.sort(key=lambda x: x['distance'])
+                all_matches[q_idx] = found_matches_for_face
+        
+        return all_matches, query_embedding_objs
 
     except Exception as e:
-        logger.error(f"Error processing query image {query_image_path}: {str(e)}")
-        return []
+        logger.error(f"An error occurred during the search: {e}")
+        return None, []
+
+
+def draw_matches(query_image_path: Path, output_path: Path, search_results: dict, query_objs: list):
+    """
+    Draws bounding boxes and labels on the query image to visualize the matches.
+    """
+    if not search_results:
+        return
+
+    img = cv2.imread(str(query_image_path))
+    if img is None:
+        logger.error("Could not read image for drawing.")
+        return
+        
+    for q_idx, matches in search_results.items():
+        if not matches:
+            continue
+            
+        # Get facial area for the query face
+        q_obj = query_objs[q_idx]
+        facial_area = q_obj['facial_area']
+        x, y, w, h = facial_area['x'], facial_area['y'], facial_area['w'], facial_area['h']
+        
+        # Best match is the first in the sorted list
+        best_match = matches[0]
+        
+        # Draw bounding box
+        cv2.rectangle(img, (x, y), (x + w, y + h), (0, 255, 0), 2)
+        
+        # Create label text
+        label = f"Match: {best_match['db_filename']} ({best_match['confidence']:.2f})"
+        
+        # Put label text above the bounding box
+        label_size, base_line = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+        label_y = max(y, label_size[1])
+        cv2.rectangle(img, (x, label_y - label_size[1]), (x + label_size[0], label_y + base_line), (0, 0, 0), cv2.FILLED)
+        cv2.putText(img, label, (x, label_y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+
+    # Save the result
+    output_path.parent.mkdir(exist_ok=True, parents=True)
+    cv2.imwrite(str(output_path), img)
+    logger.info(f"Saved visualization to {output_path}")
+
 
 def main():
-    """Main function to create database and perform search."""
-    if not (os.path.exists(DB_PATH) and os.path.exists(DB_PATH + '_meta.npz')):
-        logger.info("Creating face database...")
-        face_db = create_face_database(IMAGE_DIR, DB_PATH)
-        if not face_db:
-            logger.error("Failed to create face database. Exiting.")
-            return
-
-    query_image_path = "./images/image_2.jpg"
-    logger.info(f"Searching for faces in {query_image_path}")
-
-    matches = search_faces(query_image_path, DB_PATH)
-
-    if matches:
-        logger.info("\n✅ Matches found:")
-        for match in matches:
-            logger.info(f"- {match['filename']} (face {match['db_key']}) "
-                        f"(combined score: {match['score']:.4f}, "
-                        f"confidence: {match['confidence']:.2f})")
+    """
+    Main function to orchestrate the face recognition process.
+    """
+    # Step 1: Create the database if it doesn't exist
+    if not DB_PATH.exists():
+        logger.info("Face database not found. Starting creation process...")
+        create_face_database(IMAGE_DIR, DB_PATH)
     else:
-        logger.info("\n❌ No matches found.")
+        logger.info("Face database already exists.")
+        
+    # Step 2: Define a query image and perform the search
+    query_image = IMAGE_DIR / "image_6.jpg"  # <-- CHANGE THIS TO YOUR QUERY IMAGE
+    
+    logger.info(f"\n--- Starting search for faces in: {query_image.name} ---")
+    matches, query_objs = search_faces(query_image, DB_PATH, SIMILARITY_THRESHOLD)
+
+    # Step 3: Process and display results
+    if matches is None:
+        logger.error("Search could not be completed.")
+        return
+        
+    if not matches:
+        logger.info("❌ No matches found for any face in the query image.")
+    else:
+        logger.info(f"✅ Found matches for {len(matches)} face(s) in the query image.")
+        for q_idx, match_list in matches.items():
+            print("\n" + "="*30)
+            logger.info(f"Results for Query Face #{q_idx}:")
+            for match in match_list:
+                logger.info(
+                    f"  - Match in: {match['db_filename']} (Face #{match['db_face_index']}) | "
+                    f"Confidence: {match['confidence']:.2%}"
+                )
+        
+        # Step 4: Visualize the results
+        output_image_path = OUTPUT_DIR / f"result_{query_image.name}"
+        draw_matches(query_image, output_image_path, matches, query_objs)
 
 if __name__ == "__main__":
     main()
