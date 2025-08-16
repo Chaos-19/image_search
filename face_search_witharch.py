@@ -14,7 +14,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 # Configuration
-IMAGE_DIR = "images"
+IMAGE_DIR = "general_images"
 DB_PATH = "face_db.npz"
 MODEL_NAME = "ArcFace"
 SIMILARITY_THRESHOLD = 0.4 # Thresholds are model-dependent, tuning may be needed
@@ -246,7 +246,7 @@ def main():
         logger.error(f"No images found in '{IMAGE_DIR}' to use as a query.")
         return
         
-    query_image_path = os.path.join(IMAGE_DIR, query_image_files[0])
+    query_image_path = os.path.join(IMAGE_DIR, 'image_101.jpg')
     logger.info(f"Searching for faces from '{query_image_path}' in the database...")
     
     matches = search_faces(query_image_path, DB_PATH)

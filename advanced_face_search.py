@@ -9,7 +9,7 @@ from pathlib import Path
 # --- Configuration ---
 # Use pathlib for robust path handling
 BASE_DIR = Path(__file__).parent
-IMAGE_DIR = BASE_DIR / "images"
+IMAGE_DIR = BASE_DIR / "general_images"
 OUTPUT_DIR = BASE_DIR / "output"
 DB_PATH = BASE_DIR / "face_database.npz"
 MODEL_NAME = "Facenet512"  # Facenet512 is a strong alternative to the original Facenet
@@ -201,7 +201,7 @@ def main():
         logger.info("Face database already exists.")
         
     # Step 2: Define a query image and perform the search
-    query_image = IMAGE_DIR / "image_6.jpg"  # <-- CHANGE THIS TO YOUR QUERY IMAGE
+    query_image = IMAGE_DIR / "image_101.jpg"  # <-- CHANGE THIS TO YOUR QUERY IMAGE
     
     logger.info(f"\n--- Starting search for faces in: {query_image.name} ---")
     matches, query_objs = search_faces(query_image, DB_PATH, SIMILARITY_THRESHOLD)
