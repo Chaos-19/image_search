@@ -19,7 +19,7 @@ DB_PATH = "face_db.npz"
 MODEL_NAME = "ArcFace"
 SIMILARITY_THRESHOLD = 0.4 # Thresholds are model-dependent, tuning may be needed
 MIN_FACE_SIZE = 50
-MIN_CONFIDENCE = 0.9
+MIN_CONFIDENCE = 0.5
 
 # Initialize dlib for face alignment
 predictor_path = "shape_predictor_68_face_landmarks.dat"
