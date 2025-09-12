@@ -201,7 +201,7 @@ def main():
         logger.info("Face database already exists.")
         
     # Step 2: Define a query image and perform the search
-    query_image = IMAGE_DIR / "image_2.jpg"  # <-- CHANGE THIS TO YOUR QUERY IMAGE
+    query_image = IMAGE_DIR / "image_8.jpg"  # <-- CHANGE THIS TO YOUR QUERY IMAGE
     
     logger.info(f"\n--- Starting search for faces in: {query_image.name} ---")
     matches, query_objs = search_faces(query_image, DB_PATH, SIMILARITY_THRESHOLD)
