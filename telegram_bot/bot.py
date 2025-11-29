@@ -17,6 +17,7 @@ Author: Created for image search project
 """
 
 import logging
+import asyncio
 from pathlib import Path
 
 from telegram import Update
@@ -41,6 +42,8 @@ from handlers.indexing import (
 )
 from handlers.search import search_command
 
+from core.queue_manager import QueueManager
+
 # Import config
 import config
 
@@ -63,6 +66,9 @@ def main():
     
     # Create application
     application = Application.builder().token(config.BOT_TOKEN).build()
+    
+    # Initialize global queue manager for model access
+    application.bot_data["queue_manager"] = QueueManager()
     
     # Register command handlers
     application.add_handler(CommandHandler("start", start_command))

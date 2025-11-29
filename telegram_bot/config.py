@@ -35,13 +35,13 @@ DETECTOR_BACKEND = "retinaface"  # Or "opencv" for speed
 SIMILARITY_THRESHOLD = 0.4  # Lower = stricter matching
 
 # Indexing Settings
-MAX_IMAGES_PER_INDEX = 2000  # Maximum images to index per command (prevent abuse)
+MAX_IMAGES_PER_INDEX = 3000  # Maximum images to index per command (prevent abuse)
 BATCH_SIZE = 25  # Process N images at a time (reduce memory usage)
 MAX_FILE_SIZE_MB = 20  # Maximum image file size to download
 
 # Search Settings
-MAX_SEARCH_RESULTS = 5  # Number of top matches to return
-MIN_CONFIDENCE = 0.6  # Minimum confidence to show results
+MAX_SEARCH_RESULTS = None #5  # Number of top matches to return
+MIN_CONFIDENCE = 0 #0.6  # Minimum confidence to show results
 
 # Bot Behavior
 AUTO_INDEX_NEW_PHOTOS = False  # Auto-index photos as they're posted (can be heavy)

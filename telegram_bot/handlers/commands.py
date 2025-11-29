@@ -1,7 +1,10 @@
 from telegram import Update
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
+from core.database import DatabaseManager
+
 import logging
+
 
 logger = logging.getLogger(__name__)
 
