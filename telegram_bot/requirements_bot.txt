@@ -1,0 +1,21 @@
+# Telegram Image Search Bot - Additional Dependencies
+
+# Telegram Bot
+python-telegram-bot==21.9
+python-telegram-bot[job-queue]==21.9
+
+# Database
+aiosqlite==0.19.0
+
+# Environment Variables
+python-dotenv==1.0.0
+
+# Async Support
+aiofiles==23.2.1
+
+# Note: Other dependencies (DeepFace, OpenCV, NumPy, etc.) 
+# are already in the main requirements.txt
+
+# History Fetching
+telethon==1.34.0
+

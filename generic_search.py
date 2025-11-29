@@ -24,7 +24,9 @@ def create_generic_image_database(image_dir: Path, db_path: Path):
     Creates embeddings for all images in a directory using a generic CLIP model.
     """
     image_dir.mkdir(exist_ok=True)
-    image_files = list(image_dir.glob('*[.jpg][.jpeg][.png]'))
+    # FIXED GLOB PATTERN
+    image_files = [f for f in image_dir.iterdir() 
+                   if f.suffix.lower() in ['.jpg', '.jpeg', '.png']]
     if not image_files:
         logger.error(f"No images found in {image_dir}")
         return

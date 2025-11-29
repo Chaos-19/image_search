@@ -27,8 +27,9 @@ def create_face_database(image_dir: Path, db_path: Path) -> bool:
     # Create directories if they don't exist
     image_dir.mkdir(exist_ok=True)
     
-    # Check if there are images to process
-    image_files = list(image_dir.glob('*[.jpg][.jpeg][.png]'))
+    # Check if there are images to process - FIXED GLOB PATTERN
+    image_files = [f for f in image_dir.iterdir() 
+                   if f.suffix.lower() in ['.jpg', '.jpeg', '.png']]
     if not image_files:
         logger.error(f"No images found in the directory: {image_dir}")
         return False
