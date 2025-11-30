@@ -8,10 +8,8 @@ from core.embeddings import EmbeddingManager
 from core.downloader import ImageDownloader
 from core.queue_manager import QueueManager
 import logging
-import asyncio
 
 import config
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -30,16 +28,6 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     chat_dir = config.DATA_DIR / f"chat_{chat_id}"
     db_path = chat_dir / "metadata.db"
-    embeddings_path = chat_dir / "embeddings.npz"
-
-    # Check if database exists
-    if not embeddings_path.exists():
-        await update.message.reply_text(
-            "❌ No image database found for this chat.\n\n"
-            "An admin needs to run `/index` first to create the database.",
-            parse_mode=ParseMode.MARKDOWN,
-        )
-        return
 
     # Send processing message
     status_message = await update.message.reply_text(
@@ -52,10 +40,11 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await db_manager.initialize()
 
         embedding_manager = EmbeddingManager(
-            model_name=config.MODEL_NAME, detector_backend=config.DETECTOR_BACKEND
+            chat_id=chat_id,
+            model_name=config.MODEL_NAME, 
+            detector_backend=config.DETECTOR_BACKEND
         )
-
-        downloader = ImageDownloader(config.DATA_DIR, config.MAX_FILE_SIZE_MB)
+        await embedding_manager.initialize_db()
 
         # Download query photo
         query_photo = update.message.reply_to_message.photo[-1]
@@ -99,11 +88,9 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if "Message is not modified" not in str(e):
                     raise e
 
-            # Search for matches
-            matches = await asyncio.to_thread(
-                embedding_manager.search_faces,
+            # Search for matches (search_faces is now async and handles threading internally)
+            matches = await embedding_manager.search_faces(
                 query_image_path=query_path,
-                db_path=embeddings_path,
                 threshold=config.SIMILARITY_THRESHOLD,
                 top_k=config.MAX_SEARCH_RESULTS,
             )
@@ -164,7 +151,7 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             # Try to add to media group for preview
             image_path = chat_dir / "images" / filename
-            if image_path.exists() and len(media_group) < 5:  #
+            if image_path.exists():
                 try:
                     media_group.append(
                         InputMediaPhoto(
@@ -175,21 +162,25 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except Exception as e:
                     logger.error(f"Error adding image to media group: {e}")
 
-        # Send results
+        # Send results text
         await status_message.edit_text(
             results_text, parse_mode=ParseMode.MARKDOWN, disable_web_page_preview=True
         )
 
-        # Send media group if we have images
+        # Send media groups in chunks of 10 (Telegram's limit)
         if media_group:
-            try:
-                await update.message.reply_media_group(media_group)
-            except Exception as e:
-                logger.error(f"Error sending media group: {e}")
-                await update.message.reply_text(
-                    "❌ Found matches but couldn't send preview images. "
-                    "Use the message links above to view them."
-                )
+            chunk_size = 10
+            for i in range(0, len(media_group), chunk_size):
+                chunk = media_group[i:i + chunk_size]
+                try:
+                    await update.message.reply_media_group(chunk)
+                except Exception as e:
+                    logger.error(f"Error sending media group chunk {i//chunk_size + 1}: {e}")
+                    await update.message.reply_text(
+                        f"❌ Error sending preview images (chunk {i//chunk_size + 1}). "
+                        "Use the message links above to view them."
+                    )
+                    break
 
         logger.info(f"Search completed: found {len(high_confidence_matches)} matches")
 

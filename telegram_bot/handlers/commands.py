@@ -14,23 +14,23 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     welcome_message = """
 🔍 **Welcome to Image Search Bot!**
 
-I can help you search for faces and images within this chat's media.
+    I can help you search for faces and images within this chat's media.
 
-**How it works:**
-1. First, an admin must index the chat images using `/index`
-2. Then, send me a photo and use `/search` to find similar faces
+    **How it works:**
+    1. First, an admin must index the chat images using `/index`
+    2. Then, send me a photo and use `/search` to find similar faces
 
-**Admin Commands:**
-• `/index` - Index all images in this chat
-• `/stats` - Show database statistics
+    **Admin Commands:**
+    • `/index` - Index all images in this chat
+    • `/stats` - Show database statistics
 
-**Search Commands:**
-• `/search` - Reply to a photo to find similar faces
-• `/help` - Show this message
+    **Search Commands:**
+    • `/search` - Reply to a photo to find similar faces
+    • `/help` - Show this message
 
-**Note:** I need to be added to the chat and have permission to read messages and access media.
+    **Note:** I need to be added to the chat and have permission to read messages and access media.
 
-Let's get started! An admin can run `/index` to begin.
+    Let's get started! An admin can run `/index` to begin.
     """
     
     await update.message.reply_text(

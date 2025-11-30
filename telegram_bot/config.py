@@ -18,7 +18,9 @@ SESSION_STRING = os.getenv("TELEGRAM_SESSION_STRING", "")
 
 # Optional: Whitelist of allowed chat IDs (comma-separated)
 ALLOWED_CHATS = os.getenv("ALLOWED_CHATS", "")
-ALLOWED_CHAT_IDS = [int(x.strip()) for x in ALLOWED_CHATS.split(",") if x.strip().isdigit()]
+ALLOWED_CHAT_IDS = [
+    int(x.strip()) for x in ALLOWED_CHATS.split(",") if x.strip().isdigit()
+]
 
 # Paths
 BASE_DIR = Path(__file__).parent
@@ -40,8 +42,8 @@ BATCH_SIZE = 25  # Process N images at a time (reduce memory usage)
 MAX_FILE_SIZE_MB = 20  # Maximum image file size to download
 
 # Search Settings
-MAX_SEARCH_RESULTS = None #5  # Number of top matches to return
-MIN_CONFIDENCE = 0 #0.6  # Minimum confidence to show results
+MAX_SEARCH_RESULTS = None  # 5  # Number of top matches to return
+MIN_CONFIDENCE = 0  # 0.6  # Minimum confidence to show results
 
 # Bot Behavior
 AUTO_INDEX_NEW_PHOTOS = False  # Auto-index photos as they're posted (can be heavy)
@@ -53,3 +55,7 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 # Advanced
 ENABLE_GENERIC_IMAGE_SEARCH = True  # Enable CLIP-based general image search
 USE_FAISS = False  # Use FAISS for faster searching (requires large datasets)
+
+# Vector DB Settings
+# Options: 'local' (file-based .npz), 'qdrant' (Vector DB), 'postgres' (pgvector - future)
+VECTOR_DB_TYPE = os.getenv("VECTOR_DB_TYPE", "local")

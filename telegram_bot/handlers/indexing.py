@@ -138,6 +138,15 @@ async def index_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     all_embeddings.extend(embeddings)
                     all_metadata.extend(metadata)
 
+                    # Save to Vector DB
+                    # Note: append_to_database is now async wrapper around vector_db.upsert
+                    # We can call it directly or via to_thread if it was sync, but it's async now.
+                    # However, to_thread expects a sync function.
+                    # Since append_to_database is async, we should await it directly.
+                    # But wait, extract_face_embeddings is sync (CPU bound), so we keep that in to_thread.
+
+                    await embedding_manager.append_to_database(embeddings, metadata)
+
                     # Save to SQLite DB
                     await db_manager.add_image(
                         chat_id=chat_id,
@@ -167,14 +176,7 @@ async def index_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 logger.error(f"Error processing message {message.id}: {e}")
                 error_count += 1
 
-        # Save embeddings to .npz file
-        if all_embeddings:
-            await asyncio.to_thread(
-                embedding_manager.save_embeddings_database,
-                embeddings_path,
-                all_embeddings,
-                all_metadata,
-            )
+        # No need to save embeddings to .npz file anymore
 
         # Update chat settings
         await db_manager.update_chat_settings(
@@ -223,7 +225,7 @@ async def index_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Release queue slot
         queue_manager = context.bot_data.get("queue_manager")
         if queue_manager:
-            await queue_manager.release(user_id)  # Make sure to await!
+            queue_manager.release()  # Sync method, no await needed
 
 
 async def handle_new_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -239,14 +241,17 @@ async def handle_new_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         chat_dir = config.DATA_DIR / f"chat_{chat_id}"
         db_path = chat_dir / "metadata.db"
-        embeddings_path = chat_dir / "embeddings.npz"
+        # embeddings_path = chat_dir / "embeddings.npz" # No longer needed
 
         db_manager = DatabaseManager(db_path)
         await db_manager.initialize()
 
         embedding_manager = EmbeddingManager(
-            model_name=config.MODEL_NAME, detector_backend=config.DETECTOR_BACKEND
+            chat_id=chat_id,
+            model_name=config.MODEL_NAME,
+            detector_backend=config.DETECTOR_BACKEND,
         )
+        await embedding_manager.initialize_db()
 
         downloader = ImageDownloader(config.DATA_DIR, config.MAX_FILE_SIZE_MB)
 
@@ -276,10 +281,8 @@ async def handle_new_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     meta["filename"] = file_path.name
                     meta["message_id"] = message_id
 
-                # Append to embeddings database
-                await asyncio.to_thread(
-                    embedding_manager.append_to_database,
-                    embeddings_path,
+                # Append to embeddings database (async)
+                await embedding_manager.append_to_database(
                     embeddings,
                     metadata,
                 )
@@ -300,7 +303,7 @@ async def handle_new_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
 
         finally:
-            await queue_manager.release(user_id)
+            queue_manager.release()
 
     except Exception as e:
         logger.error(f"Error auto-indexing photo {message_id}: {e}")
