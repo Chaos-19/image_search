@@ -1,12 +1,10 @@
 from telegram import Update
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode, ChatMemberStatus
-from pathlib import Path
 import logging
 from datetime import datetime
 import asyncio
 
-from core.queue_manager import QueueManager
 from core.database import DatabaseManager
 from core.embeddings import EmbeddingManager
 from core.downloader import ImageDownloader
@@ -33,60 +31,39 @@ async def index_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /index command - index all images in the chat"""
 
     if not await is_admin(update, context):
-        await update.message.reply_text("Only administrators can use this command.")
+        await update.effective_message.reply_text("Only administrators can use this command.")
         return
 
     chat_id = update.effective_chat.id
     chat_dir = config.DATA_DIR / f"chat_{chat_id}"
     db_path = chat_dir / "metadata.db"
-    embeddings_path = chat_dir / "embeddings.npz"
 
     # Initialize managers
     db_manager = DatabaseManager(db_path)
     await db_manager.initialize()
 
     embedding_manager = EmbeddingManager(
-        model_name=config.MODEL_NAME, detector_backend=config.DETECTOR_BACKEND
+        chat_id=chat_id,
+        model_name=config.MODEL_NAME, 
+        detector_backend=config.DETECTOR_BACKEND
     )
+    await embedding_manager.initialize_db()
 
     downloader = ImageDownloader(config.DATA_DIR, config.MAX_FILE_SIZE_MB)
 
     # Send initial status message
-    status_message = await update.message.reply_text(
+    status_message = await update.effective_message.reply_text(
         "Starting indexing process...\nThis may take a while depending on the number of images.",
         parse_mode=ParseMode.MARKDOWN,
     )
 
-    all_embeddings = []
-    all_metadata = []
     processed_count = 0
     face_count = 0
     error_count = 0
 
     history_fetcher = None
-    user_id = update.effective_user.id
 
     try:
-        # Get or create queue manager
-        queue_manager: QueueManager = context.bot_data.get("queue_manager")
-        if not queue_manager:
-            queue_manager = QueueManager()
-            context.bot_data["queue_manager"] = queue_manager
-
-        # Acquire position in queue
-        position, est_wait = await queue_manager.acquire(user_id)
-
-        if position > 0:
-            await status_message.edit_text(
-                f"System is busy.\n"
-                f"**You are #{position} in queue.**\n"
-                f"Est. wait time: ~{int(est_wait)}s",
-                parse_mode=ParseMode.MARKDOWN,
-            )
-
-        # Wait for our turn
-        await queue_manager.wait_for_turn(user_id)
-
         await status_message.edit_text(
             "Connected to Telegram. Fetching history...\nThis might take a while.",
             parse_mode=ParseMode.MARKDOWN,
@@ -106,7 +83,7 @@ async def index_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             chat_id, limit=config.MAX_IMAGES_PER_INDEX
         ):
             if message.id <= last_message_id:
-                continue  # Skip already indexed messages (optional: remove for full re-index)
+                continue  # Skip already indexed messages
 
             if not message.photo:
                 continue
@@ -135,16 +112,7 @@ async def index_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         meta["filename"] = downloaded_path.name
                         meta["message_id"] = message.id
 
-                    all_embeddings.extend(embeddings)
-                    all_metadata.extend(metadata)
-
                     # Save to Vector DB
-                    # Note: append_to_database is now async wrapper around vector_db.upsert
-                    # We can call it directly or via to_thread if it was sync, but it's async now.
-                    # However, to_thread expects a sync function.
-                    # Since append_to_database is async, we should await it directly.
-                    # But wait, extract_face_embeddings is sync (CPU bound), so we keep that in to_thread.
-
                     await embedding_manager.append_to_database(embeddings, metadata)
 
                     # Save to SQLite DB
@@ -164,24 +132,26 @@ async def index_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
                 # Update status every 10 images
                 if processed_count % 10 == 0:
-                    await status_message.edit_text(
-                        f"Indexing in progress...\n"
-                        f"Processed: {processed_count} images\n"
-                        f"Faces found: {face_count}\n"
-                        f"Errors: {error_count}",
-                        parse_mode=ParseMode.MARKDOWN,
-                    )
+                    try:
+                        await status_message.edit_text(
+                            f"Indexing in progress...\n"
+                            f"Processed: {processed_count} images\n"
+                            f"Faces found: {face_count}\n"
+                            f"Errors: {error_count}",
+                            parse_mode=ParseMode.MARKDOWN,
+                        )
+                    except Exception as e:
+                        # Status update failed, but continue indexing
+                        logger.warning(f"Status update failed: {e}, continuing indexing...")
 
             except Exception as e:
                 logger.error(f"Error processing message {message.id}: {e}")
                 error_count += 1
 
-        # No need to save embeddings to .npz file anymore
-
         # Update chat settings
         await db_manager.update_chat_settings(
             chat_id,
-            last_indexed_message_id=max(message.id, last_message_id),  # update progress
+            last_indexed_message_id=max(message.id, last_message_id),
             last_index_date=datetime.now().isoformat(),
             total_images=await db_manager.get_image_count(chat_id),
             total_faces=face_count,
@@ -211,7 +181,7 @@ async def index_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         try:
             await status_message.edit_text(error_text, parse_mode=ParseMode.MARKDOWN)
-        except:
+        except Exception:
             pass
 
     finally:
@@ -219,91 +189,71 @@ async def index_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if history_fetcher:
             try:
                 await history_fetcher.stop()
-            except:
+            except Exception:
                 pass
-
-        # Release queue slot
-        queue_manager = context.bot_data.get("queue_manager")
-        if queue_manager:
-            queue_manager.release()  # Sync method, no await needed
 
 
 async def handle_new_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle new photos sent to the chat (auto-indexing)"""
 
-    if not config.AUTO_INDEX_NEW_PHOTOS or not update.message.photo:
+    if not config.AUTO_INDEX_NEW_PHOTOS or not update.effective_message.photo:
         return
 
     chat_id = update.effective_chat.id
-    message_id = update.message.message_id
-    photo = update.message.photo[-1]  # Largest resolution
+    message_id = update.effective_message.message_id
+    photo = update.effective_message.photo[-1]  # Largest resolution
 
     try:
         chat_dir = config.DATA_DIR / f"chat_{chat_id}"
         db_path = chat_dir / "metadata.db"
-        # embeddings_path = chat_dir / "embeddings.npz" # No longer needed
 
         db_manager = DatabaseManager(db_path)
         await db_manager.initialize()
 
         embedding_manager = EmbeddingManager(
             chat_id=chat_id,
-            model_name=config.MODEL_NAME,
-            detector_backend=config.DETECTOR_BACKEND,
+            model_name=config.MODEL_NAME, 
+            detector_backend=config.DETECTOR_BACKEND
         )
         await embedding_manager.initialize_db()
 
         downloader = ImageDownloader(config.DATA_DIR, config.MAX_FILE_SIZE_MB)
 
         # Download photo
-        file_path = await downloader.download_best_photo(update.message.photo, chat_id)
+        file_path = await downloader.download_best_photo(update.effective_message.photo, chat_id)
         if not file_path:
             return
 
-        # Queue management
-        queue_manager: QueueManager = context.bot_data.get("queue_manager")
-        if not queue_manager:
-            queue_manager = QueueManager()
-            context.bot_data["queue_manager"] = queue_manager
+        # Extract embeddings in thread
+        embeddings, metadata = await asyncio.to_thread(
+            embedding_manager.extract_face_embeddings, file_path
+        )
 
-        user_id = update.effective_user.id
-        await queue_manager.acquire(user_id)
-        await queue_manager.wait_for_turn(user_id)
+        if embeddings:
+            for meta in metadata:
+                meta["filename"] = file_path.name
+                meta["message_id"] = message_id
 
-        try:
-            # Extract embeddings in thread
-            embeddings, metadata = await asyncio.to_thread(
-                embedding_manager.extract_face_embeddings, file_path
+            # Append to embeddings database (async)
+            await embedding_manager.append_to_database(
+                embeddings,
+                metadata,
             )
 
-            if embeddings:
-                for meta in metadata:
-                    meta["filename"] = file_path.name
-                    meta["message_id"] = message_id
+        # Save to metadata DB
+        await db_manager.add_image(
+            chat_id=chat_id,
+            message_id=message_id,
+            file_id=photo.file_id,
+            file_path=str(file_path),
+            file_size=getattr(photo, "file_size", 0),
+            has_faces=bool(embeddings),
+            face_count=len(embeddings or []),
+        )
 
-                # Append to embeddings database (async)
-                await embedding_manager.append_to_database(
-                    embeddings,
-                    metadata,
-                )
-
-            # Save to metadata DB
-            await db_manager.add_image(
-                chat_id=chat_id,
-                message_id=message_id,
-                file_id=photo.file_id,
-                file_path=str(file_path),
-                file_size=getattr(photo, "file_size", 0),
-                has_faces=bool(embeddings),
-                face_count=len(embeddings or []),
-            )
-
-            logger.info(
-                f"Auto-indexed photo {message_id} with {len(embeddings or [])} face(s)"
-            )
-
-        finally:
-            queue_manager.release()
+        logger.info(
+            f"Auto-indexed photo {message_id} with {len(embeddings or [])} face(s)"
+        )
 
     except Exception as e:
         logger.error(f"Error auto-indexing photo {message_id}: {e}")

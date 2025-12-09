@@ -124,6 +124,16 @@ class DatabaseManager:
             row = await cursor.fetchone()
             return dict(row) if row else None
     
+    async def get_image_count(self, chat_id: int) -> int:
+        """Get total count of images for a specific chat"""
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM images WHERE chat_id = ?",
+                (chat_id,)
+            )
+            row = await cursor.fetchone()
+            return row[0] if row else 0
+    
     async def mark_images_indexed(self, file_ids: List[str]):
         """Mark multiple images as indexed"""
         async with aiosqlite.connect(self.db_path) as db:

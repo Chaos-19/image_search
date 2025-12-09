@@ -43,7 +43,7 @@ MAX_FILE_SIZE_MB = 20  # Maximum image file size to download
 
 # Search Settings
 MAX_SEARCH_RESULTS = None  # 5  # Number of top matches to return
-MIN_CONFIDENCE = 0  # 0.6  # Minimum confidence to show results
+MIN_CONFIDENCE = 0.6  # Minimum confidence to show results
 
 # Bot Behavior
 AUTO_INDEX_NEW_PHOTOS = False  # Auto-index photos as they're posted (can be heavy)
